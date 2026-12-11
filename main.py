@@ -33,7 +33,6 @@ def authentifier(numero_carte, pin):
     print(f"\nBienvenue {client.nom_complet()} !")
     return compte
 
-
 def menu(compte):
     while True:
         print("\n1. Consulter le solde")
@@ -70,6 +69,7 @@ def menu(compte):
             break
         else:
             print("Choix invalide.")
+
 
 
 numero = input("Numéro de carte : ")
