@@ -72,9 +72,14 @@ def menu(compte):
 
 
 
+ modif-walid
+    if compte:
+        menu(compte)      
+
 numero = input("Numéro de carte : ")
 pin = input("Code PIN : ")
 
 compte = authentifier(numero, pin)
 if compte:
     menu(compte)
+ main
