@@ -25,7 +25,7 @@ class Client:
 
         if ligne is None:
             return None
-        return cls(ligne[0], ligne[1], ligne[2], ligne[3])
+        return cls(ligne[0], ligne[1], ligne[2], ligne[3])      
 
 
 class Carte:
