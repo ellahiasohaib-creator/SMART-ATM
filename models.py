@@ -141,7 +141,40 @@ class Compte:
 
         self.solde += montant
         return True
+    def retirer(self, montant):
+        if montant <= 0:
+            return False, "Montant invalide."
 
+        conn = get_connection()
+        cursor = conn.cursor()
+
+        try:
+            cursor.execute("SELECT solde FROM compte WHERE id = %s", (self.id,))
+            solde_actuel = float(cursor.fetchone()[0])
+            if montant > solde_actuel:
+                return False, "Solde insuffisant."
+
+            cursor.execute(
+                "UPDATE compte SET solde = solde - %s WHERE id = %s",
+                (montant, self.id)
+            )
+            cursor.execute(
+                "INSERT INTO operation (type, montant, compte_id) VALUES (%s, %s, %s)",
+                ("retrait", montant, self.id)
+            )
+
+            conn.commit()
+            self.solde = solde_actuel - montant
+            return True, "Retrait effectué avec succès."
+
+        except Exception as e:
+            conn.rollback()
+            return False, f"Erreur, opération annulée : {e}"
+
+        finally:
+            cursor.close()
+            conn.close()
+            
     def virement(self, numero_dest, montant):
         if montant <= 0:
             return False, "Montant invalide."
