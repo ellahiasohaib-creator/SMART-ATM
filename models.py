@@ -1,4 +1,5 @@
-from database import get_connection
+import merge
+import security
 
 
 class Client:
@@ -13,19 +14,21 @@ class Client:
 
     @classmethod
     def trouver_par_id(cls, client_id):
-        conn = get_connection()
-        cursor = conn.cursor()
-        cursor.execute(
-            "SELECT id, nom, prenom, cin FROM client WHERE id = %s",
-            (client_id,)
-        )
-        ligne = cursor.fetchone()
-        cursor.close()
-        conn.close()
-
+        ligne = merge.client_par_id(client_id)
         if ligne is None:
             return None
-        return cls(ligne[0], ligne[1], ligne[2], ligne[3])      
+        return cls(*ligne)
+
+    @classmethod
+    def trouver_par_cin(cls, cin):
+        ligne = merge.client_par_cin(cin)
+        if ligne is None:
+            return None
+        return cls(*ligne)
+
+    @staticmethod
+    def liste_avec_comptes():
+        return merge.tous_les_clients()
 
 
 class Carte:
@@ -40,57 +43,51 @@ class Carte:
         self.compte_id = compte_id
 
     @classmethod
-    def trouver(cls, numero):
-        conn = get_connection()
-        cursor = conn.cursor()
-        cursor.execute(
-            "SELECT id, numero, pin, bloquee, tentatives, compte_id "
-            "FROM carte WHERE numero = %s",
-            (numero,)
-        )
-        ligne = cursor.fetchone()
-        cursor.close()
-        conn.close()
+    def _depuis_ligne(cls, ligne):
+        return cls(ligne[0], ligne[1], ligne[2], bool(ligne[3]), ligne[4], ligne[5])
 
+    @classmethod
+    def trouver(cls, numero):
+        ligne = merge.carte_par_numero(numero)
         if ligne is None:
             return None
-        return cls(ligne[0], ligne[1], ligne[2], bool(ligne[3]), ligne[4], ligne[5])
+        return cls._depuis_ligne(ligne)
+
+    @classmethod
+    def du_compte(cls, compte_id):
+        return [cls._depuis_ligne(l) for l in merge.cartes_du_compte(compte_id)]
 
     def verifier_pin(self, pin):
         if self.bloquee:
             return False, "Cette carte est bloquée."
 
-        conn = get_connection()
-        cursor = conn.cursor()
+        if not security.verifier(pin, self.pin):
+            self.tentatives += 1
+            if self.tentatives >= Carte.MAX_TENTATIVES:
+                self.bloquee = True
+                message = "PIN incorrect 3 fois. Votre carte est bloquée."
+            else:
+                restantes = Carte.MAX_TENTATIVES - self.tentatives
+                message = f"PIN incorrect. Il vous reste {restantes} tentative(s)."
 
-        try:
-            if pin != self.pin:
-                self.tentatives += 1
-                if self.tentatives >= Carte.MAX_TENTATIVES:
-                    self.bloquee = True
-                    message = "PIN incorrect 3 fois. Votre carte est bloquée."
-                else:
-                    restantes = Carte.MAX_TENTATIVES - self.tentatives
-                    message = f"PIN incorrect. Il vous reste {restantes} tentative(s)."
+            merge.maj_tentatives(self.id, self.bloquee, self.tentatives)
+            return False, message
 
-                cursor.execute(
-                    "UPDATE carte SET bloquee = %s, tentatives = %s WHERE id = %s",
-                    (self.bloquee, self.tentatives, self.id)
-                )
-                conn.commit()
-                return False, message
+        self.tentatives = 0
+        merge.reset_tentatives(self.id)
+        return True, "Authentification réussie."
 
-            self.tentatives = 0
-            cursor.execute(
-                "UPDATE carte SET tentatives = 0 WHERE id = %s",
-                (self.id,)
-            )
-            conn.commit()
-            return True, "Authentification réussie."
+    def changer_pin(self, nouveau_pin):
+        if not (nouveau_pin.isdigit() and len(nouveau_pin) == 4):
+            return False, "Le PIN doit contenir exactement 4 chiffres."
 
-        finally:
-            cursor.close()
-            conn.close()
+        pin_hache = security.hacher(nouveau_pin)
+        merge.changer_pin(self.id, pin_hache)
+
+        self.pin = pin_hache
+        self.bloquee = False
+        self.tentatives = 0
+        return True, "PIN modifié. La carte est débloquée."
 
 
 class Compte:
@@ -101,141 +98,114 @@ class Compte:
         self.client_id = client_id
 
     @classmethod
-    def trouver_par_id(cls, compte_id):
-        conn = get_connection()
-        cursor = conn.cursor()
-        cursor.execute(
-            "SELECT id, numero, solde, client_id FROM compte WHERE id = %s",
-            (compte_id,)
-        )
-        ligne = cursor.fetchone()
-        cursor.close()
-        conn.close()
-
-        if ligne is None:
-            return None
+    def _depuis_ligne(cls, ligne):
         return cls(ligne[0], ligne[1], float(ligne[2]), ligne[3])
 
+    @classmethod
+    def trouver_par_id(cls, compte_id):
+        ligne = merge.compte_par_id(compte_id)
+        if ligne is None:
+            return None
+        return cls._depuis_ligne(ligne)
+
+    @classmethod
+    def trouver_par_numero(cls, numero):
+        ligne = merge.compte_par_numero(numero)
+        if ligne is None:
+            return None
+        return cls._depuis_ligne(ligne)
+
+    @classmethod
+    def du_client(cls, client_id):
+        return [cls._depuis_ligne(l) for l in merge.comptes_du_client(client_id)]
+
     def consulter_solde(self):
+        self.solde = merge.solde_compte(self.id)
         return self.solde
 
-    def deposer(self, montant):
-        if montant <= 0:
-            return False
-
-        conn = get_connection()
-        cursor = conn.cursor()
-
-        cursor.execute(
-            "UPDATE compte SET solde = solde + %s WHERE id = %s",
-            (montant, self.id)
-        )
-        cursor.execute(
-            "INSERT INTO operation (type, montant, compte_id) VALUES (%s, %s, %s)",
-            ("depot", montant, self.id)
-        )
-
-        conn.commit()
-        cursor.close()
-        conn.close()
-
-        self.solde += montant
-        return True
-    def retirer(self, montant):
+    def deposer(self, montant, atm_id):
         if montant <= 0:
             return False, "Montant invalide."
-
-        conn = get_connection()
-        cursor = conn.cursor()
-
         try:
-            cursor.execute("SELECT solde FROM compte WHERE id = %s", (self.id,))
-            solde_actuel = float(cursor.fetchone()[0])
-            if montant > solde_actuel:
-                return False, "Solde insuffisant."
-
-            cursor.execute(
-                "UPDATE compte SET solde = solde - %s WHERE id = %s",
-                (montant, self.id)
-            )
-            cursor.execute(
-                "INSERT INTO operation (type, montant, compte_id) VALUES (%s, %s, %s)",
-                ("retrait", montant, self.id)
-            )
-
-            conn.commit()
-            self.solde = solde_actuel - montant
-            return True, "Retrait effectué avec succès."
-
+            merge.deposer(self.id, montant, atm_id)
         except Exception as e:
-            conn.rollback()
             return False, f"Erreur, opération annulée : {e}"
 
-        finally:
-            cursor.close()
-            conn.close()
-            
-    def virement(self, numero_dest, montant):
+        self.solde += montant
+        return True, "Dépôt effectué avec succès."
+
+    def retirer(self, montant, atm_id):
+        if montant <= 0:
+            return False, "Montant invalide."
+        try:
+            ok = merge.retirer(self.id, montant, atm_id)
+        except Exception as e:
+            return False, f"Erreur, opération annulée : {e}"
+
+        if not ok:
+            return False, "Solde insuffisant."
+
+        self.solde -= montant
+        return True, "Retrait effectué avec succès."
+
+    def virement(self, numero_dest, montant, atm_id):
         if montant <= 0:
             return False, "Montant invalide."
         if numero_dest == self.numero:
             return False, "Impossible de faire un virement vers le même compte."
 
-        conn = get_connection()
-        cursor = conn.cursor()
+        dest = merge.compte_par_numero(numero_dest)
+        if dest is None:
+            return False, "Compte destinataire introuvable."
 
         try:
-            cursor.execute("SELECT id FROM compte WHERE numero = %s", (numero_dest,))
-            dest = cursor.fetchone()
-            if dest is None:
-                return False, "Compte destinataire introuvable."
-            dest_id = dest[0]
-
-            cursor.execute("SELECT solde FROM compte WHERE id = %s", (self.id,))
-            solde_actuel = float(cursor.fetchone()[0])
-            if montant > solde_actuel:
-                return False, "Solde insuffisant."
-
-            cursor.execute(
-                "UPDATE compte SET solde = solde - %s WHERE id = %s",
-                (montant, self.id)
-            )
-            cursor.execute(
-                "UPDATE compte SET solde = solde + %s WHERE id = %s",
-                (montant, dest_id)
-            )
-            cursor.execute(
-                "INSERT INTO operation (type, montant, compte_id) VALUES (%s, %s, %s)",
-                ("virement_emis", montant, self.id)
-            )
-            cursor.execute(
-                "INSERT INTO operation (type, montant, compte_id) VALUES (%s, %s, %s)",
-                ("virement_recu", montant, dest_id)
-            )
-
-            conn.commit()
-            self.solde = solde_actuel - montant
-            return True, "Virement effectué avec succès."
-
+            ok = merge.virement(self.id, dest[0], montant, atm_id)
         except Exception as e:
-            conn.rollback()
             return False, f"Erreur, opération annulée : {e}"
 
-        finally:
-            cursor.close()
-            conn.close()
+        if not ok:
+            return False, "Solde insuffisant."
+
+        self.solde -= montant
+        return True, "Virement effectué avec succès."
 
     def historique(self, limite=10):
-        conn = get_connection()
-        cursor = conn.cursor()
+        return merge.historique_compte(self.id, limite)
 
-        cursor.execute(
-            "SELECT type, montant, date_op FROM operation "
-            "WHERE compte_id = %s ORDER BY date_op DESC, id DESC LIMIT %s",
-            (self.id, limite)
-        )
-        operations = cursor.fetchall()
 
-        cursor.close()
-        conn.close()
-        return operations
+class Atm:
+    def __init__(self, id, code, ville, adresse, statut):
+        self.id = id
+        self.code = code
+        self.ville = ville
+        self.adresse = adresse
+        self.statut = statut
+
+    @classmethod
+    def trouver_par_code(cls, code):
+        ligne = merge.atm_par_code(code)
+        if ligne is None:
+            return None
+        return cls(*ligne)
+
+    @staticmethod
+    def statistiques():
+        return merge.statistiques_atm()
+
+
+class Administrateur:
+    def __init__(self, id, nom, login, mot_de_passe):
+        self.id = id
+        self.nom = nom
+        self.login = login
+        self.mot_de_passe = mot_de_passe
+
+    @classmethod
+    def trouver_par_login(cls, login):
+        ligne = merge.admin_par_login(login)
+        if ligne is None:
+            return None
+        return cls(*ligne)
+
+    def verifier_mot_de_passe(self, mot_de_passe):
+        return security.verifier(mot_de_passe, self.mot_de_passe)

@@ -1,0 +1,56 @@
+CREATE DATABASE IF NOT EXISTS atm_db
+    CHARACTER SET utf8mb4
+    COLLATE utf8mb4_unicode_ci;
+
+USE atm_db;
+
+CREATE TABLE IF NOT EXISTS client (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    nom VARCHAR(50) NOT NULL,
+    prenom VARCHAR(50) NOT NULL,
+    cin VARCHAR(10) NOT NULL UNIQUE
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS compte (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    numero VARCHAR(10) NOT NULL UNIQUE,
+    solde DECIMAL(10,2) NOT NULL DEFAULT 0,
+    client_id INT NOT NULL,
+    CONSTRAINT fk_compte_client FOREIGN KEY (client_id) REFERENCES client(id)
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS atm (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    code VARCHAR(20) NOT NULL UNIQUE,
+    ville VARCHAR(50) NOT NULL,
+    adresse VARCHAR(100) NOT NULL,
+    statut VARCHAR(20) NOT NULL DEFAULT 'actif'
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS carte (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    numero VARCHAR(16) NOT NULL UNIQUE,
+    pin VARCHAR(255) NOT NULL,
+    bloquee TINYINT(1) NOT NULL DEFAULT 0,
+    tentatives INT NOT NULL DEFAULT 0,
+    compte_id INT NOT NULL,
+    CONSTRAINT fk_carte_compte FOREIGN KEY (compte_id) REFERENCES compte(id)
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS operation (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    type VARCHAR(20) NOT NULL,
+    montant DECIMAL(10,2) NOT NULL,
+    date_op DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    compte_id INT NOT NULL,
+    atm_id INT NULL,
+    CONSTRAINT fk_operation_compte FOREIGN KEY (compte_id) REFERENCES compte(id),
+    CONSTRAINT fk_operation_atm FOREIGN KEY (atm_id) REFERENCES atm(id)
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS administrateur (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    nom VARCHAR(50) NOT NULL,
+    login VARCHAR(30) NOT NULL UNIQUE,
+    mot_de_passe VARCHAR(255) NOT NULL
+) ENGINE=InnoDB;
